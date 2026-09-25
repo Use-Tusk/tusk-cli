@@ -265,3 +265,43 @@ func TestTruncateWithEllipsis_ANSIAtTruncationPoint(t *testing.T) {
 	visibleText := StripANSI(got)
 	assert.Equal(t, 8, len(visibleText), "visible length should be maxWidth")
 }
+
+func TestWrapLine_MultibyteFitsWithinWidthIsNotWrapped(t *testing.T) {
+	// 11 display columns, 13 bytes. Width must be measured in columns, not bytes.
+	text := "héllo wörld"
+	got := WrapLine(text, 12)
+	assert.Equal(t, []string{text}, got)
+}
+
+func TestWrapLine_LongMultibyteWordSplitsOnRuneBoundaries(t *testing.T) {
+	// A single "word" of 30 3-byte runes (90 bytes). Splitting by bytes
+	// cuts runes in half and produces invalid UTF-8 in the TUI.
+	// ═ is East Asian ambiguous width (1 column by default, 2 under
+	// RUNEWIDTH_EASTASIAN or a CJK locale), so derive the expected chunk
+	// count from runewidth instead of hard-coding it.
+	const n, width = 30, 20
+	text := strings.Repeat("═", n)
+	got := WrapLine(text, width)
+
+	perChunk := width / runewidth.RuneWidth('═')
+	require.Len(t, got, (n+perChunk-1)/perChunk)
+	for i, line := range got {
+		visible := StripAllMarkers(line)
+		assert.True(t, utf8.ValidString(visible), "line %d should be valid UTF-8: %q", i, visible)
+		assert.LessOrEqual(t, runewidth.StringWidth(visible), width, "line %d exceeds width", i)
+	}
+	assert.Equal(t, text, StripAllMarkers(strings.Join(got, "")), "no runes should be lost or corrupted")
+}
+
+func TestWrapLine_WideCharactersCountAsTwoColumns(t *testing.T) {
+	// Each CJK character is 2 columns wide; 10 of them need 20 columns.
+	text := strings.Repeat("界", 10)
+	got := WrapLine(text, 10)
+
+	require.Len(t, got, 2)
+	for i, line := range got {
+		visible := StripAllMarkers(line)
+		assert.True(t, utf8.ValidString(visible), "line %d should be valid UTF-8", i)
+		assert.LessOrEqual(t, runewidth.StringWidth(visible), 10, "line %d exceeds width", i)
+	}
+}

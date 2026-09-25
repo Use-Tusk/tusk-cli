@@ -73,9 +73,11 @@ func StripANSI(s string) string {
 	return ansiRegex.ReplaceAllString(s, "")
 }
 
-// visibleLen returns the visible length of a string (excluding ANSI codes)
+// visibleLen returns the visible width of a string in terminal columns
+// (excluding ANSI codes). Multibyte and wide (CJK, emoji) runes are measured
+// by display width, not byte length.
 func visibleLen(s string) int {
-	return len(StripANSI(s))
+	return runewidth.StringWidth(StripANSI(s))
 }
 
 // WrapLine wraps a single line of text to the specified width, trying to break at word boundaries
@@ -189,34 +191,29 @@ func splitLongWord(word string, maxWidth int) []string {
 	// For simplicity with ANSI codes, we'll strip them, split, then try to preserve
 	// This is a basic implementation that works for most cases
 	stripped := StripANSI(word)
-	if len(stripped) <= maxWidth {
+	if runewidth.StringWidth(stripped) <= maxWidth {
 		return []string{word}
 	}
 
-	// If there are no ANSI codes, simple split
-	if word == stripped {
-		var chunks []string
-		for len(stripped) > 0 {
-			if len(stripped) <= maxWidth {
-				chunks = append(chunks, stripped)
-				break
-			}
-			chunks = append(chunks, stripped[:maxWidth])
-			stripped = stripped[maxWidth:]
-		}
-		return chunks
-	}
-
 	// TODO: Handle ANSI codes more carefully if needed
-	// For now, just do a basic split ignoring ANSI codes
+	// For now, just do a basic split ignoring ANSI codes.
+	// Split on rune boundaries by display width so multibyte and wide runes
+	// are never cut in half (which would produce invalid UTF-8).
 	var chunks []string
-	for len(stripped) > 0 {
-		if len(stripped) <= maxWidth {
-			chunks = append(chunks, stripped)
-			break
+	var current strings.Builder
+	currentWidth := 0
+	for _, r := range stripped {
+		w := runewidth.RuneWidth(r)
+		if currentWidth+w > maxWidth && current.Len() > 0 {
+			chunks = append(chunks, current.String())
+			current.Reset()
+			currentWidth = 0
 		}
-		chunks = append(chunks, stripped[:maxWidth])
-		stripped = stripped[maxWidth:]
+		current.WriteRune(r)
+		currentWidth += w
+	}
+	if current.Len() > 0 {
+		chunks = append(chunks, current.String())
 	}
 	return chunks
 }
