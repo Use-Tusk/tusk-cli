@@ -274,16 +274,21 @@ func TestWrapLine_MultibyteFitsWithinWidthIsNotWrapped(t *testing.T) {
 }
 
 func TestWrapLine_LongMultibyteWordSplitsOnRuneBoundaries(t *testing.T) {
-	// A single 30-column "word" of 3-byte runes (90 bytes). Splitting by bytes
+	// A single "word" of 30 3-byte runes (90 bytes). Splitting by bytes
 	// cuts runes in half and produces invalid UTF-8 in the TUI.
-	text := strings.Repeat("═", 30)
-	got := WrapLine(text, 20)
+	// ═ is East Asian ambiguous width (1 column by default, 2 under
+	// RUNEWIDTH_EASTASIAN or a CJK locale), so derive the expected chunk
+	// count from runewidth instead of hard-coding it.
+	const n, width = 30, 20
+	text := strings.Repeat("═", n)
+	got := WrapLine(text, width)
 
-	require.Len(t, got, 2)
+	perChunk := width / runewidth.RuneWidth('═')
+	require.Len(t, got, (n+perChunk-1)/perChunk)
 	for i, line := range got {
 		visible := StripAllMarkers(line)
 		assert.True(t, utf8.ValidString(visible), "line %d should be valid UTF-8: %q", i, visible)
-		assert.LessOrEqual(t, runewidth.StringWidth(visible), 20, "line %d exceeds width", i)
+		assert.LessOrEqual(t, runewidth.StringWidth(visible), width, "line %d exceeds width", i)
 	}
 	assert.Equal(t, text, StripAllMarkers(strings.Join(got, "")), "no runes should be lost or corrupted")
 }
