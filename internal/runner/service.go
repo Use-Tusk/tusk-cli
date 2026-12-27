@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -224,8 +225,13 @@ func (e *Executor) StartService() error {
 	e.processExitCh = make(chan error, 1)
 	exitCh := e.processExitCh
 	cmd := e.serviceCmd
+	// exited is closed once Wait has returned. StopService waits on it instead of
+	// calling cmd.Wait a second time, which races with this goroutine.
+	exited := make(chan struct{})
+	e.processExited = exited
 	go func() {
 		exitCh <- cmd.Wait()
+		close(exited)
 	}()
 
 	if err := e.waitForReadiness(cfg); err != nil {
@@ -272,13 +278,30 @@ func (e *Executor) StopService() error {
 	// Default: kill process group
 	if e.serviceCmd != nil && e.serviceCmd.Process != nil {
 		// Use platform-specific process group killing with 3 second timeout
-		if err := killProcessGroup(e.serviceCmd, 3*time.Second); err != nil {
+		if err := killProcessGroup(e.serviceCmd, e.processExited, 3*time.Second); err != nil {
 			log.Debug("Process group kill completed with error", "error", err)
 		}
 		e.serviceCmd = nil
+		e.processExited = nil
 	}
 
 	return nil
+}
+
+// processDone returns a channel that is closed when cmd has exited. When the caller
+// already has one (exited, closed by the goroutine that owns cmd.Wait) it is used as is,
+// because calling cmd.Wait from two goroutines is a data race. Otherwise a goroutine
+// waits on cmd.
+func processDone(cmd *exec.Cmd, exited <-chan struct{}) <-chan struct{} {
+	if exited != nil {
+		return exited
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	return done
 }
 
 func mergeEnvVars(base []string, overrides map[string]string) []string {
