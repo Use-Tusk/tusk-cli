@@ -211,7 +211,14 @@ func (e *Executor) StartService() error {
 		e.serviceCmd.Stderr = e.startupLogBuffer
 	}
 
+	// exited is closed once Wait has returned. StopService waits on it instead of
+	// calling cmd.Wait a second time, which races with the goroutine below. It is
+	// published before Start so StopService never sees a started command without it.
+	exited := make(chan struct{})
+	e.processExited = exited
+
 	if err := e.serviceCmd.Start(); err != nil {
+		e.processExited = nil
 		if e.sandbox != nil {
 			e.sandbox.Cleanup()
 			e.sandbox = nil
@@ -225,10 +232,6 @@ func (e *Executor) StartService() error {
 	e.processExitCh = make(chan error, 1)
 	exitCh := e.processExitCh
 	cmd := e.serviceCmd
-	// exited is closed once Wait has returned. StopService waits on it instead of
-	// calling cmd.Wait a second time, which races with this goroutine.
-	exited := make(chan struct{})
-	e.processExited = exited
 	go func() {
 		exitCh <- cmd.Wait()
 		close(exited)
